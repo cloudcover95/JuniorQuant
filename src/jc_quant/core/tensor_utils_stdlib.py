@@ -29,17 +29,23 @@ class StreamIngestor:
 
     @staticmethod
     def _quantize(buf: bytes) -> TritChunk:
+        """goldend junior_absmean semantics, verbatim: center on the
+        chunk mean, Winsorize |dev| at p95, scale = mean|clipped|,
+        threshold 0.5*scale, strict inequalities. Verified against
+        goldend.core.junior_absmean by quant_monitor120."""
         n = len(buf)
         if n == 0:
             return TritChunk([0] * StreamIngestor.CHUNK_BYTES, 0.0, 0)
         mean = sum(buf) / n
-        scale = sum(abs(b - mean) for b in buf) / n  # junior_absmean
-        if scale == 0.0:
+        ws = [b - mean for b in buf]
+        srt = sorted(abs(w) for w in ws)
+        cap = srt[int((n - 1) * 0.95)]
+        clipped = [max(-cap, min(cap, w)) for w in ws]
+        scale = sum(abs(w) for w in clipped) / n
+        if scale < 1e-12:
             return TritChunk([0] * StreamIngestor.CHUNK_BYTES, 0.0, n)
-        trits = []
-        for b in buf:
-            v = (b - mean) / scale
-            trits.append(1 if v >= 0.5 else (-1 if v <= -0.5 else 0))
+        th = 0.5 * scale
+        trits = [1 if w > th else (-1 if w < -th else 0) for w in clipped]
         trits.extend([0] * (StreamIngestor.CHUNK_BYTES - n))
         return TritChunk(trits, float(scale), n)
 
